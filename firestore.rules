@@ -1,0 +1,521 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'vishal291137@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(ownerId) {
+      return isVerified() && request.auth.uid == ownerId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isBoundedString(data.email, 3, 160)
+        && isBoundedString(data.displayName, 1, 120)
+        && data.role in ['user', 'manager', 'storekeeper', 'accountant', 'hr', 'gate_security']
+        && isBoundedString(data.department, 1, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['companyName', 'gstin', 'state', 'financialYear', 'businessType', 'address', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['companyName', 'gstin', 'state', 'financialYear', 'businessType', 'address', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.companyName, 1, 140)
+        && isBoundedString(data.gstin, 0, 20)
+        && isBoundedString(data.state, 1, 60)
+        && isBoundedString(data.financialYear, 4, 20)
+        && data.businessType in ['manufacturing', 'trading', 'both']
+        && isBoundedString(data.address, 0, 240)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll(['sku', 'name', 'category', 'hsnCode', 'gstRate', 'unit', 'stockQty', 'minStock', 'unitCost', 'sellingPrice', 'batchNo', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sku', 'name', 'category', 'hsnCode', 'gstRate', 'unit', 'stockQty', 'minStock', 'unitCost', 'sellingPrice', 'batchNo', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.sku, 1, 40)
+        && isBoundedString(data.name, 1, 120)
+        && data.category in ['raw', 'finished', 'trading', 'consumable']
+        && isBoundedString(data.hsnCode, 0, 16)
+        && isNonNegNumber(data.gstRate) && data.gstRate <= 28
+        && isBoundedString(data.unit, 1, 20)
+        && isNonNegNumber(data.stockQty)
+        && isNonNegNumber(data.minStock)
+        && isNonNegNumber(data.unitCost)
+        && isNonNegNumber(data.sellingPrice)
+        && isBoundedString(data.batchNo, 0, 40)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParty(data) {
+      return data.keys().hasAll(['partyType', 'name', 'gstin', 'state', 'phone', 'email', 'address', 'paymentTermsDays', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['partyType', 'name', 'gstin', 'state', 'phone', 'email', 'address', 'paymentTermsDays', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.partyType in ['vendor', 'customer']
+        && isBoundedString(data.name, 1, 140)
+        && isBoundedString(data.gstin, 0, 20)
+        && isBoundedString(data.state, 1, 60)
+        && isBoundedString(data.phone, 0, 24)
+        && isBoundedString(data.email, 0, 120)
+        && isBoundedString(data.address, 0, 240)
+        && isNonNegNumber(data.paymentTermsDays) && data.paymentTermsDays <= 365
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseDoc(data) {
+      return data.keys().hasAll(['docNo', 'flowStage', 'parentDocId', 'itemId', 'itemName', 'hsnCode', 'unit', 'qty', 'acceptedQty', 'rejectedQty', 'unitPrice', 'gstRate', 'taxableAmount', 'gstAmount', 'tdsRate', 'tdsAmount', 'totalAmount', 'partyId', 'partyName', 'partyState', 'vehicleNo', 'gatePassNo', 'batchNo', 'status', 'dueDate', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['docNo', 'flowStage', 'parentDocId', 'itemId', 'itemName', 'hsnCode', 'unit', 'qty', 'acceptedQty', 'rejectedQty', 'unitPrice', 'gstRate', 'taxableAmount', 'gstAmount', 'tdsRate', 'tdsAmount', 'totalAmount', 'partyId', 'partyName', 'partyState', 'vehicleNo', 'gatePassNo', 'batchNo', 'status', 'dueDate', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.docNo, 1, 40)
+        && data.flowStage in ['indent', 'po', 'gate_in', 'qc', 'grn', 'vendor_bill', 'payment']
+        && isBoundedString(data.parentDocId, 0, 128)
+        && isBoundedString(data.itemId, 0, 128)
+        && isBoundedString(data.itemName, 1, 120)
+        && isBoundedString(data.hsnCode, 0, 16)
+        && isBoundedString(data.unit, 1, 20)
+        && isNonNegNumber(data.qty)
+        && isNonNegNumber(data.acceptedQty)
+        && isNonNegNumber(data.rejectedQty)
+        && isNonNegNumber(data.unitPrice)
+        && isNonNegNumber(data.gstRate) && data.gstRate <= 28
+        && isNonNegNumber(data.taxableAmount)
+        && isNonNegNumber(data.gstAmount)
+        && isNonNegNumber(data.tdsRate) && data.tdsRate <= 30
+        && isNonNegNumber(data.tdsAmount)
+        && isNonNegNumber(data.totalAmount)
+        && isBoundedString(data.partyId, 0, 128)
+        && isBoundedString(data.partyName, 0, 140)
+        && isBoundedString(data.partyState, 0, 60)
+        && isBoundedString(data.vehicleNo, 0, 30)
+        && isBoundedString(data.gatePassNo, 0, 40)
+        && isBoundedString(data.batchNo, 0, 40)
+        && data.status in ['draft', 'pending', 'approved', 'accepted', 'rejected', 'completed', 'paid']
+        && isBoundedString(data.dueDate, 0, 20)
+        && isBoundedString(data.notes, 0, 400)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalesDoc(data) {
+      return data.keys().hasAll(['docNo', 'flowStage', 'parentDocId', 'itemId', 'itemName', 'hsnCode', 'unit', 'qty', 'unitPrice', 'gstRate', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount', 'partyId', 'partyName', 'partyState', 'vehicleNo', 'challanNo', 'gatePassNo', 'status', 'dueDate', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['docNo', 'flowStage', 'parentDocId', 'itemId', 'itemName', 'hsnCode', 'unit', 'qty', 'unitPrice', 'gstRate', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount', 'partyId', 'partyName', 'partyState', 'vehicleNo', 'challanNo', 'gatePassNo', 'status', 'dueDate', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.docNo, 1, 40)
+        && data.flowStage in ['lead', 'quotation', 'so', 'dispatch', 'invoice', 'gate_out', 'receipt']
+        && isBoundedString(data.parentDocId, 0, 128)
+        && isBoundedString(data.itemId, 0, 128)
+        && isBoundedString(data.itemName, 1, 120)
+        && isBoundedString(data.hsnCode, 0, 16)
+        && isBoundedString(data.unit, 1, 20)
+        && isNonNegNumber(data.qty)
+        && isNonNegNumber(data.unitPrice)
+        && isNonNegNumber(data.gstRate) && data.gstRate <= 28
+        && isNonNegNumber(data.taxableAmount)
+        && isNonNegNumber(data.cgstAmount)
+        && isNonNegNumber(data.sgstAmount)
+        && isNonNegNumber(data.igstAmount)
+        && isNonNegNumber(data.totalAmount)
+        && isBoundedString(data.partyId, 0, 128)
+        && isBoundedString(data.partyName, 0, 140)
+        && isBoundedString(data.partyState, 0, 60)
+        && isBoundedString(data.vehicleNo, 0, 30)
+        && isBoundedString(data.challanNo, 0, 40)
+        && isBoundedString(data.gatePassNo, 0, 40)
+        && data.status in ['open', 'approved', 'dispatched', 'invoiced', 'completed', 'received']
+        && isBoundedString(data.dueDate, 0, 20)
+        && isBoundedString(data.notes, 0, 400)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGateEntry(data) {
+      return data.keys().hasAll(['entryNo', 'direction', 'passType', 'vehicleNo', 'driverName', 'partyName', 'itemSummary', 'qtySummary', 'refDocNo', 'purpose', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['entryNo', 'direction', 'passType', 'vehicleNo', 'driverName', 'partyName', 'itemSummary', 'qtySummary', 'refDocNo', 'purpose', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.entryNo, 1, 40)
+        && data.direction in ['inward', 'outward', 'visitor']
+        && data.passType in ['returnable', 'non_returnable', 'visitor']
+        && isBoundedString(data.vehicleNo, 0, 30)
+        && isBoundedString(data.driverName, 0, 80)
+        && isBoundedString(data.partyName, 1, 140)
+        && isBoundedString(data.itemSummary, 0, 160)
+        && isBoundedString(data.qtySummary, 0, 60)
+        && isBoundedString(data.refDocNo, 0, 40)
+        && isBoundedString(data.purpose, 0, 200)
+        && data.status in ['open', 'returned', 'closed']
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll(['woNo', 'finishedItemId', 'finishedItemName', 'rawItemId', 'rawItemName', 'qtyPerUnit', 'plannedQty', 'producedQty', 'status', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['woNo', 'finishedItemId', 'finishedItemName', 'rawItemId', 'rawItemName', 'qtyPerUnit', 'plannedQty', 'producedQty', 'status', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.woNo, 1, 40)
+        && isBoundedString(data.finishedItemId, 0, 128)
+        && isBoundedString(data.finishedItemName, 1, 120)
+        && isBoundedString(data.rawItemId, 0, 128)
+        && isBoundedString(data.rawItemName, 1, 120)
+        && isNonNegNumber(data.qtyPerUnit)
+        && isNonNegNumber(data.plannedQty)
+        && isNonNegNumber(data.producedQty)
+        && data.status in ['planned', 'in_progress', 'completed']
+        && isBoundedString(data.notes, 0, 300)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll(['voucherNo', 'voucherDate', 'voucherType', 'accountHead', 'partyName', 'debit', 'credit', 'gstType', 'taxableValue', 'gstAmount', 'tdsAmount', 'refDocId', 'narration', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['voucherNo', 'voucherDate', 'voucherType', 'accountHead', 'partyName', 'debit', 'credit', 'gstType', 'taxableValue', 'gstAmount', 'tdsAmount', 'refDocId', 'narration', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.voucherNo, 1, 40)
+        && isBoundedString(data.voucherDate, 8, 20)
+        && data.voucherType in ['purchase', 'sales', 'payment', 'receipt', 'journal', 'payroll']
+        && isBoundedString(data.accountHead, 1, 80)
+        && isBoundedString(data.partyName, 0, 140)
+        && isNonNegNumber(data.debit)
+        && isNonNegNumber(data.credit)
+        && data.gstType in ['cgst_sgst', 'igst', 'none']
+        && isNonNegNumber(data.taxableValue)
+        && isNonNegNumber(data.gstAmount)
+        && isNonNegNumber(data.tdsAmount)
+        && isBoundedString(data.refDocId, 0, 128)
+        && isBoundedString(data.narration, 0, 240)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['empCode', 'name', 'department', 'designation', 'basicSalary', 'hra', 'pfApplicable', 'esiApplicable', 'daysInMonth', 'daysPresent', 'leaveDays', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['empCode', 'name', 'department', 'designation', 'basicSalary', 'hra', 'pfApplicable', 'esiApplicable', 'daysInMonth', 'daysPresent', 'leaveDays', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.empCode, 1, 24)
+        && isBoundedString(data.name, 1, 100)
+        && isBoundedString(data.department, 1, 60)
+        && isBoundedString(data.designation, 1, 80)
+        && isNonNegNumber(data.basicSalary)
+        && isNonNegNumber(data.hra)
+        && data.pfApplicable is bool
+        && data.esiApplicable is bool
+        && isNonNegNumber(data.daysInMonth) && data.daysInMonth <= 31
+        && isNonNegNumber(data.daysPresent) && data.daysPresent <= 31
+        && isNonNegNumber(data.leaveDays) && data.leaveDays <= 31
+        && data.status in ['active', 'inactive']
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['code', 'name', 'clientName', 'assignedTo', 'deadline', 'budget', 'spentCost', 'status', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'name', 'clientName', 'assignedTo', 'deadline', 'budget', 'spentCost', 'status', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.code, 1, 32)
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.clientName, 0, 120)
+        && isBoundedString(data.assignedTo, 0, 100)
+        && isBoundedString(data.deadline, 0, 20)
+        && isNonNegNumber(data.budget)
+        && isNonNegNumber(data.spentCost)
+        && data.status in ['planning', 'active', 'on_hold', 'completed']
+        && isBoundedString(data.notes, 0, 300)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['action', 'module', 'docNo', 'summary', 'actorEmail', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['action', 'module', 'docNo', 'summary', 'actorEmail', 'ownerId', 'createdAt'])
+        && isBoundedString(data.action, 1, 60)
+        && isBoundedString(data.module, 1, 40)
+        && isBoundedString(data.docNo, 0, 40)
+        && isBoundedString(data.summary, 1, 240)
+        && isBoundedString(data.actorEmail, 0, 160)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    // Admins lookup collection
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // User Profiles (PII strictly isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming())
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Company Workspace Settings
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(workspaceId) && isVerified()
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) && isVerified() && isValidWorkspace(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'gstin', 'state', 'financialYear', 'businessType', 'address', 'updatedAt']);
+      allow delete: if isValidId(workspaceId) && isAdmin();
+    }
+
+    // Items Master & Stock
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(itemId) && isVerified()
+        && isValidItem(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isVerified() && isValidItem(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'batchNo', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'hsnCode', 'gstRate', 'unit', 'stockQty', 'minStock', 'unitCost', 'sellingPrice', 'batchNo', 'updatedAt']) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(itemId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Parties (Vendors & Customers)
+    match /parties/{partyId} {
+      allow get: if isValidId(partyId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(partyId) && isVerified()
+        && isValidParty(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(partyId) && isVerified() && isValidParty(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['partyType', 'name', 'gstin', 'state', 'phone', 'email', 'address', 'paymentTermsDays', 'updatedAt']);
+      allow delete: if isValidId(partyId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Purchase Chain Documents
+    match /purchaseDocs/{docId} {
+      allow get: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified()
+        && isValidPurchaseDoc(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidPurchaseDoc(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          existing().status != 'paid' || isAdmin()
+        )
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['acceptedQty', 'rejectedQty', 'status', 'notes', 'batchNo', 'vehicleNo', 'gatePassNo', 'dueDate', 'partyId', 'partyName', 'partyState', 'unitPrice', 'taxableAmount', 'gstAmount', 'tdsRate', 'tdsAmount', 'totalAmount', 'updatedAt']) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Sales Chain Documents
+    match /salesDocs/{docId} {
+      allow get: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified()
+        && isValidSalesDoc(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSalesDoc(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          existing().status != 'received' || isAdmin()
+        )
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'vehicleNo', 'challanNo', 'gatePassNo', 'dueDate', 'notes', 'qty', 'unitPrice', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount', 'updatedAt']) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(docId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Gate Entries
+    match /gateEntries/{entryId} {
+      allow get: if isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(entryId) && isVerified()
+        && isValidGateEntry(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId) && isVerified() && isValidGateEntry(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'vehicleNo', 'driverName', 'purpose', 'updatedAt']);
+      allow delete: if isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Production Work Orders
+    match /workOrders/{woId} {
+      allow get: if isValidId(woId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(woId) && isVerified()
+        && isValidWorkOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(woId) && isVerified() && isValidWorkOrder(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'completed' || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['producedQty', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(woId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Accounts Ledger Entries
+    match /ledgerEntries/{entryId} {
+      allow get: if isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(entryId) && isVerified()
+        && isValidLedgerEntry(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId) && isVerified() && isValidLedgerEntry(incoming())
+        && isAdmin()
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['narration', 'accountHead', 'updatedAt']);
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // HR Employees & Payroll
+    match /employees/{empId} {
+      allow get: if isValidId(empId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(empId) && isVerified()
+        && isValidEmployee(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(empId) && isVerified() && isValidEmployee(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['department', 'designation', 'basicSalary', 'hra', 'pfApplicable', 'esiApplicable', 'daysInMonth', 'daysPresent', 'leaveDays', 'status', 'updatedAt']);
+      allow delete: if isValidId(empId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Projects & Tasks
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(projectId) && isVerified()
+        && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId) && isVerified() && isValidProject(incoming())
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'clientName', 'assignedTo', 'deadline', 'budget', 'spentCost', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(projectId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Append-only Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId) && isVerified()
+        && isValidAuditLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
